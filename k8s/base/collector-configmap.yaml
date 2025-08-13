@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: collector-config
+  namespace: salesforce-logs
+data:
+  # These are example values - in production use secrets
+  TEST_MODE: "true"  # Enable test mode for Kubernetes testing
+  SF_DOMAIN: "test"
+  DB_HOST: "postgres"
+  DB_PORT: "5432"
+  DB_NAME: "salesforce_logs"
+  DB_USER: "sfadmin"
+  LOG_LEVEL: "INFO"
+  COLLECTION_INTERVAL: "30"  # Faster for testing
+  BATCH_SIZE: "100"
+  METRICS_PORT: "8000"

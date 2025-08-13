@@ -1,0 +1,71 @@
+# HELP salesforce_apex_executions_total Total number of Apex code executions
+# TYPE salesforce_apex_executions_total counter
+salesforce_apex_executions_total{entry_point="execute_anonymous_apex",organization_id="00D1U0000012Rk1",quiddity="X"} 2.0
+# HELP salesforce_apex_executions_created Total number of Apex code executions
+# TYPE salesforce_apex_executions_created gauge
+salesforce_apex_executions_created{entry_point="execute_anonymous_apex",organization_id="00D1U0000012Rk1",quiddity="X"} 1.7551187712332082e+09
+# HELP salesforce_apex_cpu_time_milliseconds CPU time consumed by Apex executions
+# TYPE salesforce_apex_cpu_time_milliseconds histogram
+salesforce_apex_cpu_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="10.0",organization_id="00D1U0000012Rk1"} 0.0
+salesforce_apex_cpu_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="50.0",organization_id="00D1U0000012Rk1"} 0.0
+salesforce_apex_cpu_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="100.0",organization_id="00D1U0000012Rk1"} 0.0
+salesforce_apex_cpu_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="250.0",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_cpu_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="500.0",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_cpu_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="1000.0",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_cpu_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="2500.0",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_cpu_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="5000.0",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_cpu_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="10000.0",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_cpu_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="+Inf",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_cpu_time_milliseconds_count{entry_point="execute_anonymous_apex",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_cpu_time_milliseconds_sum{entry_point="execute_anonymous_apex",organization_id="00D1U0000012Rk1"} 198.0
+# HELP salesforce_apex_cpu_time_milliseconds_created CPU time consumed by Apex executions
+# TYPE salesforce_apex_cpu_time_milliseconds_created gauge
+salesforce_apex_cpu_time_milliseconds_created{entry_point="execute_anonymous_apex",organization_id="00D1U0000012Rk1"} 1.7551187712333262e+09
+# HELP salesforce_apex_db_time_milliseconds Database time consumed by Apex executions
+# TYPE salesforce_apex_db_time_milliseconds histogram
+salesforce_apex_db_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="10.0",organization_id="00D1U0000012Rk1"} 0.0
+salesforce_apex_db_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="50.0",organization_id="00D1U0000012Rk1"} 0.0
+salesforce_apex_db_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="100.0",organization_id="00D1U0000012Rk1"} 0.0
+salesforce_apex_db_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="250.0",organization_id="00D1U0000012Rk1"} 0.0
+salesforce_apex_db_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="500.0",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_db_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="1000.0",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_db_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="2500.0",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_db_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="5000.0",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_db_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="10000.0",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_db_time_milliseconds_bucket{entry_point="execute_anonymous_apex",le="+Inf",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_db_time_milliseconds_count{entry_point="execute_anonymous_apex",organization_id="00D1U0000012Rk1"} 1.0
+salesforce_apex_db_time_milliseconds_sum{entry_point="execute_anonymous_apex",organization_id="00D1U0000012Rk1"} 320.5
+# HELP salesforce_apex_db_time_milliseconds_created Database time consumed by Apex executions
+# TYPE salesforce_apex_db_time_milliseconds_created gauge
+salesforce_apex_db_time_milliseconds_created{entry_point="execute_anonymous_apex",organization_id="00D1U0000012Rk1"} 1.7551187712333739e+09
+# HELP salesforce_apex_soql_queries_average Average number of SOQL queries per Apex execution
+# TYPE salesforce_apex_soql_queries_average gauge
+salesforce_apex_soql_queries_average{entry_point="execute_anonymous_apex",organization_id="00D1U0000012Rk1"} 6.0
+# HELP salesforce_apex_long_running_count Number of long-running Apex executions
+# TYPE salesforce_apex_long_running_count gauge
+# HELP salesforce_apex_callouts_total Total number of Apex callouts
+# TYPE salesforce_apex_callouts_total counter
+salesforce_apex_callouts_total{method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.0
+# HELP salesforce_apex_callouts_created Total number of Apex callouts
+# TYPE salesforce_apex_callouts_created gauge
+salesforce_apex_callouts_created{method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.755118771238011e+09
+# HELP salesforce_apex_callout_time_milliseconds Response time for Apex callouts
+# TYPE salesforce_apex_callout_time_milliseconds histogram
+salesforce_apex_callout_time_milliseconds_bucket{le="10.0",method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 0.0
+salesforce_apex_callout_time_milliseconds_bucket{le="50.0",method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.0
+salesforce_apex_callout_time_milliseconds_bucket{le="100.0",method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.0
+salesforce_apex_callout_time_milliseconds_bucket{le="250.0",method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.0
+salesforce_apex_callout_time_milliseconds_bucket{le="500.0",method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.0
+salesforce_apex_callout_time_milliseconds_bucket{le="1000.0",method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.0
+salesforce_apex_callout_time_milliseconds_bucket{le="2500.0",method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.0
+salesforce_apex_callout_time_milliseconds_bucket{le="5000.0",method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.0
+salesforce_apex_callout_time_milliseconds_bucket{le="10000.0",method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.0
+salesforce_apex_callout_time_milliseconds_bucket{le="+Inf",method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.0
+salesforce_apex_callout_time_milliseconds_count{method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.0
+salesforce_apex_callout_time_milliseconds_sum{method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 43.0
+# HELP salesforce_apex_callout_time_milliseconds_created Response time for Apex callouts
+# TYPE salesforce_apex_callout_time_milliseconds_created gauge
+salesforce_apex_callout_time_milliseconds_created{method="GET",organization_id="00D1U0000012Rk1",url="\"https://jsonplaceholder.typicode.com/users\""} 1.755118771238025e+09
+# HELP salesforce_apex_callout_success_rate Success rate percentage for Apex callouts
+# TYPE salesforce_apex_callout_success_rate gauge
+salesforce_apex_callout_success_rate{organization_id="00D1U0000012Rk1",service="Other"} 0.0

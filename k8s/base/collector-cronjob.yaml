@@ -1,0 +1,392 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: salesforce-event-log-collector
+  namespace: salesforce-logs
+  labels:
+    app: salesforce-logs
+    component: collector
+    version: "3.0.0"
+spec:
+  # Run daily at 2:00 AM UTC
+  schedule: "0 2 * * *"
+  timeZone: "UTC"
+  concurrencyPolicy: Forbid  # Prevent overlapping jobs
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600  # 1 hour grace period
+  
+  jobTemplate:
+    metadata:
+      labels:
+        app: salesforce-logs
+        component: collector-job
+        version: "3.0.0"
+    spec:
+      # Job timeout: 2 hours
+      activeDeadlineSeconds: 7200
+      ttlSecondsAfterFinished: 86400  # Clean up after 24 hours
+      
+      template:
+        metadata:
+          labels:
+            app: salesforce-logs
+            component: collector-pod
+            version: "3.0.0"
+        spec:
+          restartPolicy: OnFailure
+          
+          # Service account for RBAC
+          serviceAccountName: salesforce-logs-collector
+          
+          # Security context
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+          
+          containers:
+          - name: event-log-collector
+            image: salesforce-logs:3.0.0
+            imagePullPolicy: IfNotPresent
+            
+            # Override the default command to run a one-time collection
+            command:
+              - python
+              - -c
+              - |
+                import asyncio
+                import sys
+                import os
+                sys.path.insert(0, '/app/src')
+                
+                from src.collector.scheduler import EventLogScheduler
+                from src.config.settings import settings
+                import structlog
+                
+                logger = structlog.get_logger()
+                
+                async def run_daily_collection():
+                    scheduler = EventLogScheduler()
+                    try:
+                        await scheduler.initialize()
+                        logger.info("Starting daily collection job")
+                        await scheduler.daily_collection_job()
+                        logger.info("Daily collection completed successfully")
+                        return True
+                    except Exception as e:
+                        logger.error("Daily collection failed", error=str(e))
+                        return False
+                    finally:
+                        await scheduler.stop()
+                
+                if __name__ == "__main__":
+                    success = asyncio.run(run_daily_collection())
+                    sys.exit(0 if success else 1)
+            
+            # Environment variables
+            env:
+            - name: TEST_MODE
+              value: "false"
+            - name: LOG_LEVEL
+              value: "INFO"
+            - name: BATCH_SIZE
+              value: "100"
+            - name: DB_HOST
+              value: "postgres"
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              value: "salesforce_logs"
+            - name: DB_USER
+              value: "sfadmin"
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: password
+            - name: SF_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: collector-secret
+                  key: sf_username
+            - name: SF_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: collector-secret
+                  key: sf_password
+            - name: SF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: collector-secret
+                  key: sf_token
+            - name: SF_DOMAIN
+              valueFrom:
+                configMapKeyRef:
+                  name: collector-config
+                  key: sf_domain
+            
+            # Resource limits
+            resources:
+              requests:
+                memory: "512Mi"
+                cpu: "200m"
+              limits:
+                memory: "2Gi"
+                cpu: "1000m"
+            
+            # Health checks
+            livenessProbe:
+              exec:
+                command:
+                - python
+                - -c
+                - "print('Job running')"
+              initialDelaySeconds: 30
+              periodSeconds: 60
+              timeoutSeconds: 10
+              failureThreshold: 3
+            
+            # Security context
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: false  # Needed for temp files during CSV processing
+              capabilities:
+                drop:
+                - ALL
+            
+            # Volume mounts for temporary storage
+            volumeMounts:
+            - name: temp-storage
+              mountPath: /tmp
+            - name: app-logs
+              mountPath: /app/logs
+          
+          # Volumes
+          volumes:
+          - name: temp-storage
+            emptyDir:
+              sizeLimit: 1Gi
+          - name: app-logs
+            emptyDir:
+              sizeLimit: 500Mi
+          
+          # DNS configuration
+          dnsPolicy: ClusterFirst
+          
+          # Node selection
+          nodeSelector:
+            kubernetes.io/os: linux
+          
+          # Tolerations for scheduling
+          tolerations:
+          - key: "node-role.kubernetes.io/master"
+            operator: "Exists"
+            effect: "NoSchedule"
+
+---
+# Alternative: Long-running deployment with internal scheduler
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: salesforce-event-scheduler
+  namespace: salesforce-logs
+  labels:
+    app: salesforce-logs
+    component: scheduler
+    version: "3.0.0"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # Only one scheduler instance should run
+  
+  selector:
+    matchLabels:
+      app: salesforce-logs
+      component: scheduler
+  
+  template:
+    metadata:
+      labels:
+        app: salesforce-logs
+        component: scheduler
+        version: "3.0.0"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: salesforce-logs-collector
+      
+      # Security context
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      
+      containers:
+      - name: scheduler
+        image: salesforce-logs:3.0.0
+        imagePullPolicy: IfNotPresent
+        
+        # Use the default main.py with integrated scheduler
+        command: ["python", "/app/src/main.py"]
+        
+        # Environment variables
+        env:
+        - name: TEST_MODE
+          value: "false"
+        - name: LOG_LEVEL
+          value: "INFO"
+        - name: METRICS_PORT
+          value: "8000"
+        - name: BATCH_SIZE
+          value: "100"
+        - name: COLLECTION_INTERVAL
+          value: "3600"  # 1 hour fallback interval
+        - name: DB_HOST
+          value: "postgres"
+        - name: DB_PORT
+          value: "5432"
+        - name: DB_NAME
+          value: "salesforce_logs"
+        - name: DB_USER
+          value: "sfadmin"
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: password
+        - name: SF_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: collector-secret
+              key: sf_username
+        - name: SF_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: collector-secret
+              key: sf_password
+        - name: SF_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: collector-secret
+              key: sf_token
+        - name: SF_DOMAIN
+          valueFrom:
+            configMapKeyRef:
+              name: collector-config
+              key: sf_domain
+        
+        # Ports
+        ports:
+        - name: metrics
+          containerPort: 8000
+          protocol: TCP
+        
+        # Health checks
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        
+        # Resource limits
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "200m"
+          limits:
+            memory: "4Gi"
+            cpu: "1000m"
+        
+        # Security context
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          capabilities:
+            drop:
+            - ALL
+        
+        # Volume mounts
+        volumeMounts:
+        - name: temp-storage
+          mountPath: /tmp
+        - name: app-logs
+          mountPath: /app/logs
+      
+      # Volumes
+      volumes:
+      - name: temp-storage
+        emptyDir:
+          sizeLimit: 2Gi
+      - name: app-logs
+        emptyDir:
+          sizeLimit: 1Gi
+      
+      # DNS and networking
+      dnsPolicy: ClusterFirst
+      
+      # Node selection
+      nodeSelector:
+        kubernetes.io/os: linux
+
+---
+# Service for the scheduler deployment
+apiVersion: v1
+kind: Service
+metadata:
+  name: salesforce-scheduler-service
+  namespace: salesforce-logs
+  labels:
+    app: salesforce-logs
+    component: scheduler
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8000"
+    prometheus.io/path: "/metrics"
+spec:
+  selector:
+    app: salesforce-logs
+    component: scheduler
+  ports:
+  - name: metrics
+    port: 8000
+    targetPort: 8000
+    protocol: TCP
+  type: ClusterIP
+
+---
+# ServiceMonitor for Prometheus scraping
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: salesforce-scheduler-metrics
+  namespace: salesforce-logs
+  labels:
+    app: salesforce-logs
+    component: scheduler
+spec:
+  selector:
+    matchLabels:
+      app: salesforce-logs
+      component: scheduler
+  endpoints:
+  - port: metrics
+    path: /metrics
+    interval: 30s
+    scrapeTimeout: 10s

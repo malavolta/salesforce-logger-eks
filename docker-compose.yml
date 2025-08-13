@@ -1,0 +1,88 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: sf-postgres
+    environment:
+      POSTGRES_DB: salesforce_logs
+      POSTGRES_USER: sfadmin
+      POSTGRES_PASSWORD: sfLogs2024Secure!
+    ports:
+      - "15432:5432"  # Puerto aleatorio para PostgreSQL
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sfadmin"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sfnet
+
+  prometheus:
+    image: prom/prometheus:v2.45.0
+    container_name: sf-prometheus
+    ports:
+      - "19090:9090"  # Puerto aleatorio para Prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.enable-lifecycle'
+    networks:
+      - sfnet
+
+  grafana:
+    image: grafana/grafana:10.0.0
+    container_name: sf-grafana
+    ports:
+      - "13000:3000"  # Puerto aleatorio para Grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin123
+      GF_INSTALL_PLUGINS: grafana-piechart-panel
+    volumes:
+      - ./monitoring/grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - sfnet
+
+  collector:
+    build: .
+    container_name: sf-collector
+    ports:
+      - "18000:8000"  # Puerto aleatorio para métricas del collector
+    environment:
+      TEST_MODE: "true"  # Enable test mode for local testing
+      SF_USERNAME: ${SF_USERNAME:-}
+      SF_PASSWORD: ${SF_PASSWORD:-}
+      SF_TOKEN: ${SF_TOKEN:-}
+      SF_DOMAIN: ${SF_DOMAIN:-test}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: salesforce_logs
+      DB_USER: sfadmin
+      DB_PASSWORD: sfLogs2024Secure!
+      LOG_LEVEL: INFO
+      COLLECTION_INTERVAL: 30  # Faster collection for testing
+      BATCH_SIZE: 100
+      METRICS_PORT: 8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - sfnet
+
+networks:
+  sfnet:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  prometheus_data:
+  grafana_data:

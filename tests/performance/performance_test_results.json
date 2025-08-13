@@ -1,0 +1,47 @@
+{
+  "1000": {
+    "insert": {
+      "duration": 0.04948902130126953,
+      "records_per_second": 20206.501840325283,
+      "memory_used": 0.609375
+    },
+    "query": {
+      "avg_query_time": 0.0022588014602661134,
+      "queries_per_second": 442.7126587222005
+    },
+    "concurrent": {
+      "duration": 0.7355830669403076,
+      "ops_per_second": 27.189315386487813
+    }
+  },
+  "10000": {
+    "insert": {
+      "duration": 0.31514811515808105,
+      "records_per_second": 31731.11155998478,
+      "memory_used": 3.078125
+    },
+    "query": {
+      "avg_query_time": 0.0013442182540893556,
+      "queries_per_second": 743.9268117047353
+    },
+    "concurrent": {
+      "duration": 0.06887602806091309,
+      "ops_per_second": 290.3767909251714
+    }
+  },
+  "100000": {
+    "insert": {
+      "duration": 3.1096909046173096,
+      "records_per_second": 32157.53689587563,
+      "memory_used": 42.421875
+    },
+    "query": {
+      "avg_query_time": 0.004092345237731934,
+      "queries_per_second": 244.35866035442837
+    },
+    "concurrent": {
+      "duration": 0.10934185981750488,
+      "ops_per_second": 182.91256462420384
+    }
+  }
+}

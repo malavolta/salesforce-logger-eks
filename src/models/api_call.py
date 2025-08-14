@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Optional, Dict, Any
 from pydantic import BaseModel, Field, validator
 from decimal import Decimal
+import decimal
 import ipaddress
 
 
@@ -124,7 +125,11 @@ class ApiCall(BaseModel):
             return None
         try:
             return Decimal(str(v))
-        except:
+        except (ValueError, TypeError, decimal.InvalidOperation) as e:
+            # Log the parsing error for debugging but return None to continue processing
+            import structlog
+            logger = structlog.get_logger()
+            logger.warning("Failed to parse decimal field", value=v, error=str(e))
             return None
 
     def get_endpoint_normalized(self) -> Optional[str]:

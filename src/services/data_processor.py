@@ -2,10 +2,12 @@ import asyncio
 import asyncpg
 import structlog
 import json
+import os
 from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime, timedelta
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 from src.models.api_call import ApiCall
 from src.models.event_log import EventLogRaw, EventLogProcessingRun
@@ -33,33 +35,97 @@ class DataProcessor:
         self.batch_size = settings.batch_size
         
     async def create_pool(self) -> asyncpg.Pool:
-        """Create PostgreSQL connection pool if not provided"""
+        """Create optimized PostgreSQL connection pool"""
         if self.pool is None:
             dsn = f"postgresql://{settings.db_user}:{settings.db_password}@{settings.db_host}:{settings.db_port}/{settings.db_name}"
+            
+            # Optimized pool configuration for high-throughput workloads
             self.pool = await asyncpg.create_pool(
                 dsn,
-                min_size=settings.db_pool_min,
-                max_size=settings.db_pool_max,
-                command_timeout=60
+                min_size=max(5, settings.db_pool_min),  # Minimum 5 connections for data processing
+                max_size=min(100, settings.db_pool_max * 3),  # Increase max pool size significantly
+                command_timeout=300,  # 5-minute timeout for complex operations
+                server_settings={
+                    'application_name': 'salesforce_data_processor',
+                    'tcp_keepalives_idle': '300',
+                    'tcp_keepalives_interval': '30',
+                    'tcp_keepalives_count': '3',
+                    'work_mem': '64MB',  # Larger work memory for batch operations
+                    'maintenance_work_mem': '256MB',
+                    'effective_cache_size': '2GB',
+                    'random_page_cost': '1.1',  # SSD optimization
+                },
+                max_inactive_connection_lifetime=600.0,  # 10 minutes
+                max_queries=100000,  # Higher query limit before connection rotation
+                setup=self._setup_connection
             )
         return self.pool
     
+    async def _setup_connection(self, conn):
+        """Setup connection-specific optimizations for data processing"""
+        # Enable query logging for slow queries
+        await conn.execute('SET log_min_duration_statement = 10000')  # Log queries > 10s
+        await conn.execute('SET log_statement_stats = on')  # Enable statement statistics
+        await conn.execute('SET synchronous_commit = off')  # Async commit for better performance
+        await conn.execute('SET wal_buffers = "16MB"')  # Larger WAL buffers
+    
+    def _validate_migration_path(self, path_str: str) -> bool:
+        """Validate migration file path for security"""
+        try:
+            path = Path(path_str).resolve()
+            
+            # Only allow specific migration directories
+            allowed_paths = [
+                Path("/app/database/migrations").resolve(),
+                Path("./database/migrations").resolve(),
+                Path(__file__).parent.parent.parent.resolve() / "database" / "migrations"
+            ]
+            
+            # Check if the path is within allowed directories
+            for allowed_path in allowed_paths:
+                try:
+                    path.relative_to(allowed_path)
+                    # If no exception, path is within allowed directory
+                    return True
+                except ValueError:
+                    continue
+            
+            logger.error("Migration path not in allowed directories", path=str(path))
+            return False
+            
+        except Exception as e:
+            logger.error("Error validating migration path", path=path_str, error=str(e))
+            return False
+    
     async def ensure_database_schema(self):
-        """Ensure database schema is up to date"""
+        """Ensure database schema is up to date with path validation"""
         if not self.pool:
             await self.create_pool()
             
         try:
-            # Read and execute migration
-            migration_path = "/app/database/migrations/002_api_calls.sql"
-            try:
-                with open(migration_path, 'r') as f:
-                    migration_sql = f.read()
-            except FileNotFoundError:
-                # Fallback to local path for development
-                migration_path = "./database/migrations/002_api_calls.sql"
-                with open(migration_path, 'r') as f:
-                    migration_sql = f.read()
+            # Read and execute migration with validation
+            migration_paths = [
+                "/app/database/migrations/002_api_calls.sql",
+                "./database/migrations/002_api_calls.sql"
+            ]
+            
+            migration_sql = None
+            for migration_path in migration_paths:
+                if not self._validate_migration_path(migration_path):
+                    logger.warning("Invalid migration path", path=migration_path)
+                    continue
+                
+                try:
+                    if os.path.exists(migration_path):
+                        with open(migration_path, 'r') as f:
+                            migration_sql = f.read()
+                        break
+                except (FileNotFoundError, IOError) as e:
+                    logger.debug("Migration file not found", path=migration_path, error=str(e))
+                    continue
+            
+            if not migration_sql:
+                raise FileNotFoundError("No valid migration file found")
             
             async with self.pool.acquire() as conn:
                 await conn.execute(migration_sql)
@@ -254,64 +320,134 @@ class DataProcessor:
 
     async def _insert_api_calls_batch(self, api_calls: List[ApiCall], 
                                     processing_run_id: str) -> Tuple[int, int]:
-        """Insert a batch of API calls and return (successful, failed) counts"""
+        """Optimized batch insert using COPY command for maximum performance"""
+        if not api_calls:
+            return 0, 0
+        
         successful = 0
         failed = 0
         
-        # Prepare data for bulk insert
-        records = []
-        for api_call in api_calls:
-            # Set processing metadata
-            api_call.processing_run_id = processing_run_id
-            api_call.processed_at = datetime.utcnow()
-            
-            # Convert to record tuple
-            record = (
-                api_call.request_id,
-                api_call.event_log_id,
-                api_call.event_type,
-                api_call.timestamp,
-                api_call.timestamp_derived,
-                api_call.run_time,
-                api_call.cpu_time,
-                api_call.db_total_time,
-                api_call.db_cpu_time,
-                api_call.uri,
-                api_call.method,
-                api_call.method_name,
-                api_call.api_type,
-                float(api_call.api_version) if api_call.api_version else None,
-                api_call.media_type,
-                api_call.status_code,
-                api_call.request_status,
-                api_call.request_size,
-                api_call.response_size,
-                api_call.organization_id,
-                api_call.user_id,
-                api_call.user_id_derived,
-                api_call.user_type,
-                api_call.session_key,
-                api_call.login_key,
-                api_call.entity_name,
-                float(api_call.rows_processed) if api_call.rows_processed else None,
-                float(api_call.number_fields) if api_call.number_fields else None,
-                float(api_call.db_blocks) if api_call.db_blocks else None,
-                api_call.client_name,
-                api_call.client_ip,
-                api_call.connected_app_id,
-                api_call.user_agent,
-                api_call.exception_message,
-                api_call.processed_at,
-                processing_run_id,
-                api_call.uri_id_derived,
-                api_call.query
-            )
-            records.append(record)
+        try:
+            # Use COPY for bulk insert - much faster than individual INSERTs
+            async with self.pool.acquire() as conn:
+                # Create temporary table for COPY operation
+                await conn.execute("""
+                    CREATE TEMPORARY TABLE api_calls_temp (
+                        LIKE api_calls INCLUDING DEFAULTS
+                    ) ON COMMIT DROP
+                """)
+                
+                # Prepare data for COPY
+                copy_data = []
+                for api_call in api_calls:
+                    try:
+                        # Set processing metadata
+                        api_call.processing_run_id = processing_run_id
+                        api_call.processed_at = datetime.utcnow()
+                        
+                        # Convert to tuple for COPY
+                        record = (
+                            api_call.request_id,
+                            api_call.event_log_id,
+                            api_call.event_type,
+                            api_call.timestamp,
+                            api_call.timestamp_derived,
+                            api_call.run_time,
+                            api_call.cpu_time,
+                            api_call.db_total_time,
+                            api_call.db_cpu_time,
+                            api_call.uri,
+                            api_call.method,
+                            api_call.method_name,
+                            api_call.api_type,
+                            float(api_call.api_version) if api_call.api_version else None,
+                            api_call.media_type,
+                            api_call.status_code,
+                            api_call.request_status,
+                            api_call.request_size,
+                            api_call.response_size,
+                            api_call.organization_id,
+                            api_call.user_id,
+                            api_call.user_id_derived,
+                            api_call.user_type,
+                            api_call.session_key,
+                            api_call.login_key,
+                            api_call.entity_name,
+                            float(api_call.rows_processed) if api_call.rows_processed else None,
+                            float(api_call.number_fields) if api_call.number_fields else None,
+                            float(api_call.db_blocks) if api_call.db_blocks else None,
+                            api_call.client_name,
+                            str(api_call.client_ip) if api_call.client_ip else None,
+                            api_call.connected_app_id,
+                            api_call.user_agent,
+                            api_call.exception_message,
+                            api_call.processed_at,
+                            processing_run_id,
+                            api_call.uri_id_derived,
+                            api_call.query
+                        )
+                        copy_data.append(record)
+                    except Exception as e:
+                        failed += 1
+                        logger.warning(
+                            "Failed to prepare record for COPY",
+                            request_id=getattr(api_call, 'request_id', 'unknown'),
+                            error=str(e)
+                        )
+                
+                if copy_data:
+                    # Use COPY for bulk insert
+                    await conn.copy_records_to_table(
+                        'api_calls_temp',
+                        records=copy_data,
+                        columns=[
+                            'request_id', 'event_log_id', 'event_type', 'timestamp', 'timestamp_derived',
+                            'run_time', 'cpu_time', 'db_total_time', 'db_cpu_time', 'uri', 'method',
+                            'method_name', 'api_type', 'api_version', 'media_type', 'status_code',
+                            'request_status', 'request_size', 'response_size', 'organization_id',
+                            'user_id', 'user_id_derived', 'user_type', 'session_key', 'login_key',
+                            'entity_name', 'rows_processed', 'number_fields', 'db_blocks',
+                            'client_name', 'client_ip', 'connected_app_id', 'user_agent',
+                            'exception_message', 'processed_at', 'processing_run_id',
+                            'uri_id_derived', 'query'
+                        ]
+                    )
+                    
+                    # Insert from temp table to main table with conflict resolution
+                    result = await conn.fetchval("""
+                        INSERT INTO api_calls 
+                        SELECT * FROM api_calls_temp
+                        ON CONFLICT (request_id, event_log_id) 
+                        DO UPDATE SET processed_at = EXCLUDED.processed_at
+                        RETURNING (SELECT COUNT(*) FROM api_calls_temp)
+                    """)
+                    
+                    successful = len(copy_data)
+                    
+                    logger.debug(
+                        "COPY batch insert completed",
+                        records_prepared=len(copy_data),
+                        records_inserted=successful,
+                        failed_prep=failed
+                    )
+                
+        except Exception as e:
+            logger.error("COPY batch insert failed, falling back to individual inserts", error=str(e))
+            # Fallback to individual inserts
+            return await self._insert_api_calls_batch_fallback(api_calls, processing_run_id)
+        
+        return successful, failed
+    
+    async def _insert_api_calls_batch_fallback(self, api_calls: List[ApiCall], 
+                                             processing_run_id: str) -> Tuple[int, int]:
+        """Fallback method using individual inserts with prepared statements"""
+        successful = 0
+        failed = 0
         
         try:
             async with self.pool.acquire() as conn:
-                # Use ON CONFLICT to handle duplicates
-                insert_sql = """
+                # Prepare the statement for better performance
+                stmt = await conn.prepare("""
                     INSERT INTO api_calls (
                         request_id, event_log_id, event_type, timestamp, timestamp_derived,
                         run_time, cpu_time, db_total_time, db_cpu_time, uri, method,
@@ -326,28 +462,65 @@ class DataProcessor:
                              $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
                              $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38)
                     ON CONFLICT (request_id, event_log_id) DO NOTHING
-                """
+                """)
                 
-                # Execute batch insert
-                await conn.executemany(insert_sql, records)
-                successful = len(records)
-                
+                async with conn.transaction():
+                    for api_call in api_calls:
+                        try:
+                            api_call.processing_run_id = processing_run_id
+                            api_call.processed_at = datetime.utcnow()
+                            
+                            await stmt.fetchval(
+                                api_call.request_id,
+                                api_call.event_log_id,
+                                api_call.event_type,
+                                api_call.timestamp,
+                                api_call.timestamp_derived,
+                                api_call.run_time,
+                                api_call.cpu_time,
+                                api_call.db_total_time,
+                                api_call.db_cpu_time,
+                                api_call.uri,
+                                api_call.method,
+                                api_call.method_name,
+                                api_call.api_type,
+                                float(api_call.api_version) if api_call.api_version else None,
+                                api_call.media_type,
+                                api_call.status_code,
+                                api_call.request_status,
+                                api_call.request_size,
+                                api_call.response_size,
+                                api_call.organization_id,
+                                api_call.user_id,
+                                api_call.user_id_derived,
+                                api_call.user_type,
+                                api_call.session_key,
+                                api_call.login_key,
+                                api_call.entity_name,
+                                float(api_call.rows_processed) if api_call.rows_processed else None,
+                                float(api_call.number_fields) if api_call.number_fields else None,
+                                float(api_call.db_blocks) if api_call.db_blocks else None,
+                                api_call.client_name,
+                                str(api_call.client_ip) if api_call.client_ip else None,
+                                api_call.connected_app_id,
+                                api_call.user_agent,
+                                api_call.exception_message,
+                                api_call.processed_at,
+                                processing_run_id,
+                                api_call.uri_id_derived,
+                                api_call.query
+                            )
+                            successful += 1
+                        except Exception as individual_error:
+                            failed += 1
+                            logger.warning(
+                                "Failed to insert individual record",
+                                request_id=getattr(api_call, 'request_id', 'unknown'),
+                                error=str(individual_error)
+                            )
         except Exception as e:
-            logger.error("Failed to insert batch", error=str(e), batch_size=len(records))
-            # Try individual inserts for this batch to identify problematic records
-            for i, record in enumerate(records):
-                try:
-                    async with self.pool.acquire() as conn:
-                        await conn.execute(insert_sql, *record)
-                    successful += 1
-                except Exception as individual_error:
-                    failed += 1
-                    logger.warning(
-                        "Failed to insert individual record",
-                        record_index=i,
-                        request_id=record[0],
-                        error=str(individual_error)
-                    )
+            logger.error("Fallback batch insert failed", error=str(e))
+            failed = len(api_calls)
         
         return successful, failed
 

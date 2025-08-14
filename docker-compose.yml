@@ -5,9 +5,9 @@ services:
     image: postgres:15-alpine
     container_name: sf-postgres
     environment:
-      POSTGRES_DB: salesforce_logs
-      POSTGRES_USER: sfadmin
-      POSTGRES_PASSWORD: sfLogs2024Secure!
+      POSTGRES_DB: ${POSTGRES_DB:-salesforce_logs}
+      POSTGRES_USER: ${POSTGRES_USER:-sfadmin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports:
       - "15432:5432"  # Puerto aleatorio para PostgreSQL
     volumes:
@@ -41,8 +41,8 @@ services:
     ports:
       - "13000:3000"  # Puerto aleatorio para Grafana
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin123
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
       GF_INSTALL_PLUGINS: grafana-piechart-panel
     volumes:
       - ./monitoring/grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml
@@ -67,7 +67,7 @@ services:
       DB_PORT: 5432
       DB_NAME: salesforce_logs
       DB_USER: sfadmin
-      DB_PASSWORD: sfLogs2024Secure!
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
       LOG_LEVEL: INFO
       COLLECTION_INTERVAL: 30  # Faster collection for testing
       BATCH_SIZE: 100

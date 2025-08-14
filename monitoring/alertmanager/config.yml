@@ -1,0 +1,401 @@
+global:
+  # Global configuration
+  smtp_smarthost: 'smtp.company.com:587'
+  smtp_from: 'alerts@company.com'
+  smtp_auth_username: 'alerts@company.com'
+  smtp_auth_password: '${SMTP_PASSWORD}'
+  smtp_require_tls: true
+  
+  # PagerDuty global settings
+  pagerduty_url: 'https://events.pagerduty.com/v2/enqueue'
+  
+  # Slack global settings
+  slack_api_url: '${SLACK_WEBHOOK_URL}'
+
+# Templating
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+# Routing configuration
+route:
+  # Root route configuration
+  group_by: ['alertname', 'cluster', 'service']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: 'default-receiver'
+  
+  # Specific routing rules
+  routes:
+    # Critical alerts - immediate notification
+    - match:
+        severity: critical
+      receiver: 'critical-alerts'
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 30m
+      routes:
+        # Database issues - escalate to DBA team
+        - match:
+            component: database
+          receiver: 'database-team-critical'
+          continue: true
+        
+        # Data pipeline failures - escalate to data team
+        - match:
+            component: data-pipeline
+          receiver: 'data-team-critical'
+          continue: true
+        
+        # Security issues - escalate to security team
+        - match:
+            component: security
+          receiver: 'security-team-critical'
+          continue: true
+        
+        # SLA violations - escalate to management
+        - match:
+            component: sla
+          receiver: 'sla-violations'
+          continue: true
+    
+    # Warning alerts - batched email notifications
+    - match:
+        severity: warning
+      receiver: 'warning-alerts'
+      group_wait: 5m
+      group_interval: 15m
+      repeat_interval: 2h
+      routes:
+        # Data quality warnings - notify data team
+        - match:
+            component: data-quality
+          receiver: 'data-quality-warnings'
+          continue: true
+        
+        # Performance warnings - notify ops team
+        - match:
+            component: api
+          match_re:
+            alertname: '.*Performance.*|.*Slow.*'
+          receiver: 'performance-warnings'
+          continue: true
+    
+    # Info alerts - log only during business hours
+    - match:
+        severity: info
+      receiver: 'info-alerts'
+      group_wait: 10m
+      group_interval: 30m
+      repeat_interval: 24h
+      active_time_intervals:
+        - business-hours
+    
+    # Business hours escalation for critical issues
+    - match:
+        severity: critical
+      receiver: 'business-hours-escalation'
+      active_time_intervals:
+        - business-hours
+      continue: true
+    
+    # After hours escalation path
+    - match:
+        severity: critical
+      receiver: 'after-hours-escalation'
+      active_time_intervals:
+        - after-hours
+      continue: true
+    
+    # Maintenance window suppression
+    - match:
+        maintenance: 'true'
+      receiver: 'null-receiver'
+      group_wait: 1s
+      group_interval: 1s
+      repeat_interval: 1h
+
+# Time intervals
+time_intervals:
+  - name: business-hours
+    time_intervals:
+      - times:
+          - start_time: '09:00'
+            end_time: '17:00'
+        weekdays: ['monday:friday']
+        location: 'America/New_York'
+  
+  - name: after-hours
+    time_intervals:
+      - times:
+          - start_time: '17:01'
+            end_time: '08:59'
+        weekdays: ['monday:friday']
+        location: 'America/New_York'
+      - times:
+          - start_time: '00:00'
+            end_time: '23:59'
+        weekdays: ['saturday', 'sunday']
+        location: 'America/New_York'
+
+# Inhibition rules - suppress lower severity alerts when higher severity present
+inhibit_rules:
+  # Suppress warning alerts when critical alert is active for same service
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'organization_id', 'service']
+  
+  # Suppress API alerts when database is down
+  - source_match:
+      alertname: 'DatabaseConnectivityIssue'
+    target_match_re:
+      component: 'api'
+    equal: ['organization_id']
+  
+  # Suppress data quality alerts when data collection is down
+  - source_match:
+      alertname: 'SalesforceCollectorDown'
+    target_match:
+      component: 'data-quality'
+    equal: ['organization_id']
+  
+  # Suppress processing alerts when circuit breaker is open
+  - source_match:
+      alertname: 'SalesforceCircuitBreakerOpen'
+    target_match:
+      component: 'data-pipeline'
+    equal: ['organization_id']
+
+# Receivers configuration
+receivers:
+  # Default catch-all receiver
+  - name: 'default-receiver'
+    email_configs:
+      - to: 'ops-team@company.com'
+        subject: 'Salesforce Logs Alert: {{ .GroupLabels.alertname }}'
+        body: |
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Labels: {{ range .Labels.SortedPairs }}{{ .Name }}={{ .Value }} {{ end }}
+          {{ end }}
+  
+  # Critical alerts - immediate multi-channel notification
+  - name: 'critical-alerts'
+    pagerduty_configs:
+      - routing_key: '${PAGERDUTY_INTEGRATION_KEY}'
+        description: 'CRITICAL: {{ .GroupLabels.alertname }} - {{ .CommonAnnotations.summary }}'
+        details:
+          firing: '{{ .Alerts.Firing | len }}'
+          resolved: '{{ .Alerts.Resolved | len }}'
+          group_labels: '{{ .GroupLabels }}'
+          common_annotations: '{{ .CommonAnnotations }}'
+        links:
+          - href: '${GRAFANA_URL}/d/salesforce-logs-overview'
+            text: 'Grafana Dashboard'
+          - href: '{{ .CommonAnnotations.runbook_url }}'
+            text: 'Runbook'
+    
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#alerts-critical'
+        title: ':rotating_light: CRITICAL Alert: {{ .GroupLabels.alertname }}'
+        text: |
+          {{ range .Alerts }}
+          *Alert:* {{ .Annotations.summary }}
+          *Description:* {{ .Annotations.description }}
+          *Severity:* {{ .Labels.severity }}
+          *Service:* {{ .Labels.service }}
+          *Component:* {{ .Labels.component }}
+          *Runbook:* {{ .Annotations.runbook_url }}
+          {{ end }}
+        actions:
+          - type: button
+            text: 'View Dashboard'
+            url: '${GRAFANA_URL}/d/salesforce-logs-overview'
+          - type: button
+            text: 'View Runbook'
+            url: '{{ .CommonAnnotations.runbook_url }}'
+    
+    email_configs:
+      - to: 'ops-team@company.com,management@company.com'
+        subject: 'CRITICAL: Salesforce Logs - {{ .GroupLabels.alertname }}'
+        body: |
+          CRITICAL ALERT TRIGGERED
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Severity: {{ .Labels.severity }}
+          Service: {{ .Labels.service }}
+          Component: {{ .Labels.component }}
+          Organization: {{ .Labels.organization_id }}
+          
+          Runbook: {{ .Annotations.runbook_url }}
+          Dashboard: ${GRAFANA_URL}/d/salesforce-logs-overview
+          
+          Timestamp: {{ .StartsAt.Format "2006-01-02 15:04:05 UTC" }}
+          {{ end }}
+  
+  # Database team critical alerts
+  - name: 'database-team-critical'
+    pagerduty_configs:
+      - routing_key: '${PAGERDUTY_DATABASE_KEY}'
+        description: 'DATABASE CRITICAL: {{ .CommonAnnotations.summary }}'
+    
+    email_configs:
+      - to: 'dba-team@company.com'
+        subject: 'DATABASE CRITICAL: {{ .GroupLabels.alertname }}'
+        body: |
+          DATABASE CRITICAL ALERT
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Component: {{ .Labels.component }}
+          {{ end }}
+  
+  # Data team critical alerts
+  - name: 'data-team-critical'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#data-team-alerts'
+        title: ':exclamation: Data Pipeline Critical Alert'
+        text: |
+          {{ range .Alerts }}
+          *Alert:* {{ .Annotations.summary }}
+          *Description:* {{ .Annotations.description }}
+          {{ end }}
+    
+    email_configs:
+      - to: 'data-team@company.com'
+        subject: 'DATA PIPELINE CRITICAL: {{ .GroupLabels.alertname }}'
+  
+  # Security team critical alerts
+  - name: 'security-team-critical'
+    pagerduty_configs:
+      - routing_key: '${PAGERDUTY_SECURITY_KEY}'
+        description: 'SECURITY INCIDENT: {{ .CommonAnnotations.summary }}'
+    
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#security-incidents'
+        title: ':warning: Security Alert'
+        text: |
+          {{ range .Alerts }}
+          *Security Alert:* {{ .Annotations.summary }}
+          *Description:* {{ .Annotations.description }}
+          *Organization:* {{ .Labels.organization_id }}
+          {{ end }}
+    
+    email_configs:
+      - to: 'security-team@company.com'
+        subject: 'SECURITY ALERT: {{ .GroupLabels.alertname }}'
+  
+  # SLA violations
+  - name: 'sla-violations'
+    pagerduty_configs:
+      - routing_key: '${PAGERDUTY_SLA_KEY}'
+        description: 'SLA VIOLATION: {{ .CommonAnnotations.summary }}'
+    
+    email_configs:
+      - to: 'management@company.com,ops-team@company.com'
+        subject: 'SLA VIOLATION: {{ .GroupLabels.alertname }}'
+        body: |
+          SLA VIOLATION DETECTED
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Current Value: {{ .Labels.current_value }}
+          Threshold: {{ .Labels.threshold }}
+          Service: {{ .Labels.service }}
+          Organization: {{ .Labels.organization_id }}
+          {{ end }}
+          
+          Dashboard: ${GRAFANA_URL}/d/salesforce-sla-dashboard
+          Runbook: {{ .CommonAnnotations.runbook_url }}
+  
+  # Warning alerts - batched email
+  - name: 'warning-alerts'
+    email_configs:
+      - to: 'ops-team@company.com'
+        subject: 'Salesforce Logs Warnings: {{ .GroupLabels.alertname }}'
+        body: |
+          WARNING ALERTS (Batched)
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Severity: {{ .Labels.severity }}
+          Service: {{ .Labels.service }}
+          Component: {{ .Labels.component }}
+          
+          {{ end }}
+          
+          Dashboard: ${GRAFANA_URL}/d/salesforce-logs-overview
+  
+  # Data quality warnings
+  - name: 'data-quality-warnings'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#data-quality'
+        title: 'Data Quality Warning'
+        text: |
+          {{ range .Alerts }}
+          *Warning:* {{ .Annotations.summary }}
+          *Description:* {{ .Annotations.description }}
+          *Organization:* {{ .Labels.organization_id }}
+          {{ end }}
+  
+  # Performance warnings
+  - name: 'performance-warnings'
+    email_configs:
+      - to: 'ops-team@company.com'
+        subject: 'Performance Warning: {{ .GroupLabels.alertname }}'
+        body: |
+          PERFORMANCE WARNING
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Endpoint: {{ .Labels.endpoint }}
+          Organization: {{ .Labels.organization_id }}
+          {{ end }}
+  
+  # Info alerts - log only
+  - name: 'info-alerts'
+    webhook_configs:
+      - url: '${LOG_WEBHOOK_URL}'
+        send_resolved: true
+        http_config:
+          basic_auth:
+            username: '${LOG_WEBHOOK_USER}'
+            password: '${LOG_WEBHOOK_PASSWORD}'
+  
+  # Business hours escalation
+  - name: 'business-hours-escalation'
+    email_configs:
+      - to: 'manager-on-call@company.com'
+        subject: 'ESCALATION: Critical Alert During Business Hours'
+        body: |
+          CRITICAL ALERT ESCALATION
+          
+          This critical alert occurred during business hours and requires immediate attention.
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Service: {{ .Labels.service }}
+          {{ end }}
+  
+  # After hours escalation
+  - name: 'after-hours-escalation'
+    pagerduty_configs:
+      - routing_key: '${PAGERDUTY_AFTER_HOURS_KEY}'
+        description: 'AFTER HOURS: {{ .CommonAnnotations.summary }}'
+  
+  # Null receiver for maintenance windows
+  - name: 'null-receiver'

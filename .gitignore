@@ -125,3 +125,34 @@ Desktop.ini
 # Monitoring data
 prometheus-data/
 grafana-data/
+
+# Temporary analysis and investigation files
+investigate_*.py
+test_mvp.py
+simple_discovery.py
+fix_*.py
+*_results_*.json
+pipeline_results_*.json
+*_extraction_results.json
+*_data_model.json
+*_field_mapping.json
+api_log_structure.json
+custom_objects_*.json
+nebula_*.json
+new_org_*.json
+*_metrics.txt
+
+# Root-level script patterns that should be in scripts/
+analyze_*.py
+discover_*.py
+detect_*.py
+describe_*.py
+process_*.py
+export_*.py
+generate_*.py
+validate_*.py
+verify_*.py
+run_*.py
+extract_*.py
+download_*.py
+check_*.py

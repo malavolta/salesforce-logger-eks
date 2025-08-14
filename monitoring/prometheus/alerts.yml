@@ -1,0 +1,338 @@
+groups:
+  - name: salesforce-logs-critical
+    interval: 30s
+    rules:
+      # High Error Rate Alert
+      - alert: SalesforceAPIHighErrorRate
+        expr: rate(salesforce_api_calls_total{success="false"}[5m]) / rate(salesforce_api_calls_total[5m]) * 100 > 5
+        for: 2m
+        labels:
+          severity: critical
+          component: api
+          service: salesforce-logs
+        annotations:
+          summary: "High error rate detected in Salesforce API calls"
+          description: "Error rate is {{ $value }}% for {{ $labels.organization_id }}/{{ $labels.endpoint }} over the last 5 minutes (threshold: 5%)"
+          runbook_url: "https://wiki.company.com/salesforce-logs/runbooks/high-error-rate"
+
+      # Database Connection Pool Exhaustion
+      - alert: DatabaseConnectionPoolExhaustion
+        expr: (pg_stat_activity_count / pg_settings_max_connections) * 100 > 80
+        for: 1m
+        labels:
+          severity: critical
+          component: database
+          service: salesforce-logs
+        annotations:
+          summary: "Database connection pool near exhaustion"
+          description: "Connection pool usage is at {{ $value }}% (threshold: 80%)"
+          runbook_url: "https://wiki.company.com/salesforce-logs/runbooks/db-connection-pool"
+
+      # Slow Query Performance
+      - alert: SalesforceAPISlowQueries
+        expr: histogram_quantile(0.95, rate(salesforce_api_response_time_seconds_bucket[5m])) > 5
+        for: 3m
+        labels:
+          severity: critical
+          component: api
+          service: salesforce-logs
+        annotations:
+          summary: "Slow Salesforce API query performance detected"
+          description: "95th percentile response time is {{ $value }}s for {{ $labels.organization_id }}/{{ $labels.endpoint }} (threshold: 5s)"
+          runbook_url: "https://wiki.company.com/salesforce-logs/runbooks/slow-queries"
+
+      # Disk Space Usage
+      - alert: HighDiskUsage
+        expr: (node_filesystem_size_bytes{fstype!="tmpfs"} - node_filesystem_free_bytes{fstype!="tmpfs"}) / node_filesystem_size_bytes{fstype!="tmpfs"} * 100 > 80
+        for: 5m
+        labels:
+          severity: critical
+          component: infrastructure
+          service: salesforce-logs
+        annotations:
+          summary: "High disk usage detected"
+          description: "Disk usage is {{ $value }}% on {{ $labels.device }} (threshold: 80%)"
+          runbook_url: "https://wiki.company.com/salesforce-logs/runbooks/disk-space"
+
+      # Memory Usage
+      - alert: HighMemoryUsage
+        expr: (node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) / node_memory_MemTotal_bytes * 100 > 90
+        for: 2m
+        labels:
+          severity: critical
+          component: infrastructure
+          service: salesforce-logs
+        annotations:
+          summary: "High memory usage detected"
+          description: "Memory usage is {{ $value }}% (threshold: 90%)"
+          runbook_url: "https://wiki.company.com/salesforce-logs/runbooks/memory-usage"
+
+      # API Consecutive Failures
+      - alert: SalesforceAPIConsecutiveFailures
+        expr: increase(salesforce_api_calls_total{success="false"}[5m]) >= 3 and rate(salesforce_api_calls_total{success="true"}[5m]) == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: api
+          service: salesforce-logs
+        annotations:
+          summary: "Consecutive API failures detected"
+          description: "{{ $value }} consecutive API failures for {{ $labels.organization_id }}/{{ $labels.endpoint }} with no successes in the last 5 minutes"
+          runbook_url: "https://wiki.company.com/salesforce-logs/runbooks/api-failures"
+
+      # Data Freshness - No new data in 24 hours
+      - alert: SalesforceDataStale
+        expr: (time() - salesforce_last_successful_collection_timestamp) / 3600 > 24
+        for: 5m
+        labels:
+          severity: critical
+          component: data-pipeline
+          service: salesforce-logs
+        annotations:
+          summary: "Salesforce data collection has been stale for over 24 hours"
+          description: "Last successful collection was {{ $value }} hours ago (threshold: 24 hours)"
+          runbook_url: "https://wiki.company.com/salesforce-logs/runbooks/data-freshness"
+
+      # Circuit Breaker Open
+      - alert: SalesforceCircuitBreakerOpen
+        expr: circuit_breaker_state{service="salesforce-logs"} == 1
+        for: 1m
+        labels:
+          severity: critical
+          component: circuit-breaker
+          service: salesforce-logs
+        annotations:
+          summary: "Circuit breaker is open"
+          description: "Circuit breaker for {{ $labels.circuit_name }} is in open state, blocking requests"
+          runbook_url: "https://wiki.company.com/salesforce-logs/runbooks/circuit-breaker"
+
+  - name: salesforce-logs-warning
+    interval: 60s
+    rules:
+      # Moderate Error Rate
+      - alert: SalesforceAPIModerateErrorRate
+        expr: rate(salesforce_api_calls_total{success="false"}[10m]) / rate(salesforce_api_calls_total[10m]) * 100 > 2 and rate(salesforce_api_calls_total{success="false"}[10m]) / rate(salesforce_api_calls_total[10m]) * 100 <= 5
+        for: 5m
+        labels:
+          severity: warning
+          component: api
+          service: salesforce-logs
+        annotations:
+          summary: "Moderate error rate in Salesforce API calls"
+          description: "Error rate is {{ $value }}% for {{ $labels.organization_id }}/{{ $labels.endpoint }} over the last 10 minutes (threshold: 2-5%)"
+
+      # Database Connection Pool Warning
+      - alert: DatabaseConnectionPoolHigh
+        expr: (pg_stat_activity_count / pg_settings_max_connections) * 100 > 60 and (pg_stat_activity_count / pg_settings_max_connections) * 100 <= 80
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+          service: salesforce-logs
+        annotations:
+          summary: "Database connection pool usage is high"
+          description: "Connection pool usage is at {{ $value }}% (warning threshold: 60%)"
+
+      # Processing Lag Warning
+      - alert: SalesforceProcessingLag
+        expr: salesforce_collection_lag_minutes > 120 and salesforce_collection_lag_minutes <= 1440
+        for: 10m
+        labels:
+          severity: warning
+          component: data-pipeline
+          service: salesforce-logs
+        annotations:
+          summary: "Salesforce data processing is lagging"
+          description: "Processing lag is {{ $value }} minutes (warning threshold: 2 hours)"
+
+      # Data Quality Issues
+      - alert: SalesforceDataQualityDegraded
+        expr: salesforce_data_quality_score < 0.95 and salesforce_data_quality_score >= 0.90
+        for: 10m
+        labels:
+          severity: warning
+          component: data-quality
+          service: salesforce-logs
+        annotations:
+          summary: "Data quality score has decreased"
+          description: "Data quality score is {{ $value }} for {{ $labels.metric_type }} (warning threshold: 0.95)"
+
+      # High Volume Anomaly
+      - alert: SalesforceDataVolumeAnomaly
+        expr: abs((rate(salesforce_records_processed_total[1h]) - salesforce_records_baseline_hourly) / salesforce_records_baseline_hourly) > 0.5
+        for: 15m
+        labels:
+          severity: warning
+          component: data-pipeline
+          service: salesforce-logs
+        annotations:
+          summary: "Unusual data volume detected"
+          description: "Current processing rate deviates by {{ $value | humanizePercentage }} from baseline for {{ $labels.event_type }}"
+
+      # Resource Usage Warning
+      - alert: HighCPUUsage
+        expr: 100 - (avg(irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 10m
+        labels:
+          severity: warning
+          component: infrastructure
+          service: salesforce-logs
+        annotations:
+          summary: "High CPU usage detected"
+          description: "CPU usage is {{ $value }}% (warning threshold: 80%)"
+
+  - name: salesforce-logs-data-quality
+    interval: 300s  # Check every 5 minutes
+    rules:
+      # Record Completeness Issues
+      - alert: SalesforceDataIncomplete
+        expr: salesforce_data_completeness_percentage < 95
+        for: 15m
+        labels:
+          severity: warning
+          component: data-quality
+          service: salesforce-logs
+        annotations:
+          summary: "Data completeness below threshold"
+          description: "Data completeness is {{ $value }}% for {{ $labels.event_type }}/{{ $labels.field_name }} (threshold: 95%)"
+
+      # Duplicate Records Detected
+      - alert: SalesforceDuplicateRecords
+        expr: rate(salesforce_duplicate_records_total[1h]) > 100
+        for: 10m
+        labels:
+          severity: warning
+          component: data-quality
+          service: salesforce-logs
+        annotations:
+          summary: "High rate of duplicate records detected"
+          description: "{{ $value }} duplicate records detected per hour for {{ $labels.event_type }} (threshold: 100/hour)"
+
+      # Schema Validation Failures
+      - alert: SalesforceSchemaValidationFailures
+        expr: rate(salesforce_schema_validation_failures_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+          component: data-quality
+          service: salesforce-logs
+        annotations:
+          summary: "Schema validation failures detected"
+          description: "{{ $value }} schema validation failures per minute for {{ $labels.event_type }}"
+
+      # Data Quality Score Critical
+      - alert: SalesforceDataQualityCritical
+        expr: salesforce_data_quality_score < 0.90
+        for: 5m
+        labels:
+          severity: critical
+          component: data-quality
+          service: salesforce-logs
+        annotations:
+          summary: "Critical data quality issues detected"
+          description: "Data quality score is {{ $value }} for {{ $labels.metric_type }} (critical threshold: 0.90)"
+
+  - name: salesforce-logs-health
+    interval: 60s
+    rules:
+      # Service Health Check
+      - alert: SalesforceCollectorDown
+        expr: up{job="salesforce-collector"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: collector
+          service: salesforce-logs
+        annotations:
+          summary: "Salesforce collector service is down"
+          description: "Salesforce collector at {{ $labels.instance }} has been down for more than 1 minute"
+
+      # Database Connectivity
+      - alert: DatabaseConnectivityIssue
+        expr: pg_up == 0
+        for: 30s
+        labels:
+          severity: critical
+          component: database
+          service: salesforce-logs
+        annotations:
+          summary: "Database connectivity issue"
+          description: "Cannot connect to PostgreSQL database at {{ $labels.instance }}"
+
+      # Processing Success Rate
+      - alert: SalesforceProcessingFailureRate
+        expr: rate(salesforce_processing_runs_total{status="failed"}[10m]) / rate(salesforce_processing_runs_total[10m]) * 100 > 10
+        for: 5m
+        labels:
+          severity: warning
+          component: data-pipeline
+          service: salesforce-logs
+        annotations:
+          summary: "High processing failure rate"
+          description: "Processing failure rate is {{ $value }}% over the last 10 minutes (threshold: 10%)"
+
+  - name: salesforce-logs-performance
+    interval: 120s
+    rules:
+      # Database Query Performance
+      - alert: SalesforceDatabaseSlowQueries
+        expr: histogram_quantile(0.95, rate(salesforce_api_db_time_microseconds_bucket[5m])) / 1000000 > 2
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+          service: salesforce-logs
+        annotations:
+          summary: "Slow database queries detected"
+          description: "95th percentile database query time is {{ $value }}s (threshold: 2s)"
+
+      # API Response Time Degradation
+      - alert: SalesforceAPIResponseTimeDegraded
+        expr: histogram_quantile(0.90, rate(salesforce_api_response_time_seconds_bucket[10m])) > 2 and histogram_quantile(0.90, rate(salesforce_api_response_time_seconds_bucket[10m])) <= 5
+        for: 10m
+        labels:
+          severity: warning
+          component: api
+          service: salesforce-logs
+        annotations:
+          summary: "API response times are degraded"
+          description: "90th percentile response time is {{ $value }}s for {{ $labels.endpoint }} (warning threshold: 2s)"
+
+      # Throughput Drop
+      - alert: SalesforceThroughputDrop
+        expr: rate(salesforce_records_processed_total[5m]) < 0.5 * salesforce_records_baseline_5min
+        for: 10m
+        labels:
+          severity: warning
+          component: data-pipeline
+          service: salesforce-logs
+        annotations:
+          summary: "Processing throughput has dropped significantly"
+          description: "Current throughput is {{ $value }} records/min, which is less than 50% of baseline"
+
+  - name: salesforce-logs-business-impact
+    interval: 300s  # Check every 5 minutes for business metrics
+    rules:
+      # Data Availability SLA
+      - alert: SalesforceDataAvailabilitySLA
+        expr: (salesforce_uptime_percentage_24h < 99.9) and on() (hour() >= 6 and hour() <= 18)
+        for: 1m
+        labels:
+          severity: critical
+          component: sla
+          service: salesforce-logs
+        annotations:
+          summary: "Data availability SLA breach during business hours"
+          description: "24-hour uptime is {{ $value }}% during business hours (SLA: 99.9%)"
+
+      # Critical Business Event Types
+      - alert: SalesforceCriticalEventTypeDown
+        expr: rate(salesforce_records_processed_total{event_type=~"Login|API|ApexCallout"}[15m]) == 0
+        for: 10m
+        labels:
+          severity: critical
+          component: data-pipeline
+          service: salesforce-logs
+        annotations:
+          summary: "Critical event type processing has stopped"
+          description: "No {{ $labels.event_type }} events processed in the last 15 minutes"

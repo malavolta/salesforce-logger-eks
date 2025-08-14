@@ -202,6 +202,78 @@ class EnhancedMetricsExporter:
             registry=self.registry
         )
         
+        # Additional Data Quality Metrics
+        self.data_completeness_percentage = Gauge(
+            'salesforce_data_completeness_percentage',
+            'Percentage of non-null fields in records',
+            ['organization_id', 'event_type', 'field_name'],
+            registry=self.registry
+        )
+        
+        self.data_volume_anomaly_score = Gauge(
+            'salesforce_data_volume_anomaly_score',
+            'Data volume anomaly score (0-1, higher = more anomalous)',
+            ['organization_id', 'event_type', 'time_window'],
+            registry=self.registry
+        )
+        
+        self.processing_success_rate = Gauge(
+            'salesforce_processing_success_rate',
+            'Processing success rate percentage',
+            ['organization_id', 'pipeline_stage', 'time_window'],
+            registry=self.registry
+        )
+        
+        self.duplicate_records_total = Counter(
+            'salesforce_duplicate_records_total',
+            'Total number of duplicate records detected',
+            ['organization_id', 'event_type', 'duplicate_type'],
+            registry=self.registry
+        )
+        
+        self.schema_validation_failures_total = Counter(
+            'salesforce_schema_validation_failures_total',
+            'Total number of schema validation failures',
+            ['organization_id', 'event_type', 'validation_rule'],
+            registry=self.registry
+        )
+        
+        self.data_quality_score = Gauge(
+            'salesforce_data_quality_score',
+            'Overall data quality score (0-1)',
+            ['organization_id', 'metric_type'],
+            registry=self.registry
+        )
+        
+        self.records_baseline_hourly = Gauge(
+            'salesforce_records_baseline_hourly',
+            'Baseline hourly record count for anomaly detection',
+            ['organization_id', 'event_type'],
+            registry=self.registry
+        )
+        
+        self.records_baseline_5min = Gauge(
+            'salesforce_records_baseline_5min',
+            'Baseline 5-minute record count for anomaly detection',
+            ['organization_id', 'event_type'],
+            registry=self.registry
+        )
+        
+        self.uptime_percentage_24h = Gauge(
+            'salesforce_uptime_percentage_24h',
+            'System uptime percentage over 24 hours',
+            ['organization_id', 'service_component'],
+            registry=self.registry
+        )
+        
+        # Circuit Breaker Metrics
+        self.circuit_breaker_state = Gauge(
+            'circuit_breaker_state',
+            'Circuit breaker state (0=closed, 1=open, 2=half-open)',
+            ['service', 'circuit_name'],
+            registry=self.registry
+        )
+        
         # === User Experience Metrics ===
         self.ux_page_load_time = Histogram(
             'salesforce_ux_page_load_time_seconds',
@@ -513,7 +585,7 @@ class EnhancedMetricsExporter:
                 ).inc(row['failed_count'])
 
     async def _update_data_quality_metrics(self):
-        """Update data quality metrics"""
+        """Update comprehensive data quality metrics"""
         async with self.db_pool.acquire() as conn:
             # Data freshness
             rows = await conn.fetch("""
@@ -532,27 +604,267 @@ class EnhancedMetricsExporter:
                     processing_stage=row['processing_stage']
                 ).set(row['lag_minutes'] or 0)
             
-            # Data completeness
-            rows = await conn.fetch("""
+            # Data completeness by field
+            field_completeness_queries = [
+                ('uri', 'uri IS NOT NULL'),
+                ('user_id', 'user_id IS NOT NULL'),
+                ('session_key', 'session_key IS NOT NULL'),
+                ('login_key', 'login_key IS NOT NULL'),
+                ('client_ip', 'client_ip IS NOT NULL'),
+                ('method', 'method IS NOT NULL'),
+                ('endpoint_normalized', 'endpoint_normalized IS NOT NULL')
+            ]
+            
+            for field_name, condition in field_completeness_queries:
+                rows = await conn.fetch(f"""
+                    SELECT 
+                        organization_id,
+                        event_type,
+                        ROUND(
+                            (COUNT(*) FILTER (WHERE {condition})::DECIMAL / COUNT(*)) * 100, 2
+                        ) as completeness_percent
+                    FROM api_calls 
+                    WHERE timestamp >= NOW() - INTERVAL '1 hour'
+                    GROUP BY organization_id, event_type
+                    HAVING COUNT(*) > 0
+                """)
+                
+                for row in rows:
+                    self.data_completeness_percentage.labels(
+                        organization_id=row['organization_id'],
+                        event_type=row['event_type'],
+                        field_name=field_name
+                    ).set(row['completeness_percent'] or 0)
+            
+            # Data volume anomaly detection
+            await self._calculate_volume_anomalies(conn)
+            
+            # Processing success rates
+            await self._calculate_processing_success_rates(conn)
+            
+            # Duplicate record detection
+            await self._detect_duplicate_records(conn)
+            
+            # Calculate overall data quality scores
+            await self._calculate_data_quality_scores(conn)
+            
+            # Calculate baselines for anomaly detection
+            await self._calculate_processing_baselines(conn)
+            
+            # Update uptime metrics
+            await self._update_uptime_metrics(conn)
+
+    async def _calculate_volume_anomalies(self, conn):
+        """Calculate data volume anomaly scores"""
+        # Get current hourly volume
+        current_volume = await conn.fetch("""
+            SELECT 
+                organization_id,
+                event_type,
+                COUNT(*) as current_count
+            FROM api_calls 
+            WHERE timestamp >= NOW() - INTERVAL '1 hour'
+            GROUP BY organization_id, event_type
+        """)
+        
+        # Get historical average for the same hour of day over past 7 days
+        for row in current_volume:
+            historical_avg = await conn.fetchval("""
+                SELECT AVG(hourly_count) as avg_count
+                FROM (
+                    SELECT COUNT(*) as hourly_count
+                    FROM api_calls 
+                    WHERE organization_id = $1 
+                      AND event_type = $2
+                      AND timestamp >= NOW() - INTERVAL '7 days'
+                      AND timestamp < NOW() - INTERVAL '1 hour'
+                      AND EXTRACT(HOUR FROM timestamp) = EXTRACT(HOUR FROM NOW())
+                    GROUP BY DATE_TRUNC('hour', timestamp)
+                ) hourly_stats
+            """, row['organization_id'], row['event_type'])
+            
+            if historical_avg and historical_avg > 0:
+                # Calculate anomaly score (absolute deviation from average)
+                deviation = abs(row['current_count'] - historical_avg) / historical_avg
+                anomaly_score = min(deviation, 1.0)  # Cap at 1.0
+                
+                self.data_volume_anomaly_score.labels(
+                    organization_id=row['organization_id'],
+                    event_type=row['event_type'],
+                    time_window='1h'
+                ).set(anomaly_score)
+
+    async def _calculate_processing_success_rates(self, conn):
+        """Calculate processing success rates"""
+        for window, interval in [('1h', '1 hour'), ('24h', '24 hours')]:
+            rows = await conn.fetch(f"""
+                SELECT 
+                    'system' as organization_id,
+                    'data_collection' as pipeline_stage,
+                    ROUND(
+                        (COUNT(*) FILTER (WHERE status = 'completed')::DECIMAL / COUNT(*)) * 100, 2
+                    ) as success_rate
+                FROM processing_runs 
+                WHERE started_at >= NOW() - INTERVAL '{interval}'
+                HAVING COUNT(*) > 0
+                
+                UNION ALL
+                
                 SELECT 
                     organization_id,
-                    'api_calls' as data_source,
-                    'core_fields' as field_group,
+                    'api_processing' as pipeline_stage,
                     ROUND(
-                        (COUNT(*) FILTER (WHERE uri IS NOT NULL AND user_id IS NOT NULL)::DECIMAL / COUNT(*)) * 100, 2
-                    ) as completeness_percent
+                        (COUNT(*) FILTER (WHERE is_successful)::DECIMAL / COUNT(*)) * 100, 2
+                    ) as success_rate
                 FROM api_calls 
-                WHERE timestamp >= NOW() - INTERVAL '1 hour'
+                WHERE timestamp >= NOW() - INTERVAL '{interval}'
                 GROUP BY organization_id
                 HAVING COUNT(*) > 0
             """)
             
             for row in rows:
-                self.data_quality_completeness.labels(
+                self.processing_success_rate.labels(
                     organization_id=row['organization_id'],
-                    data_source=row['data_source'],
-                    field_group=row['field_group']
-                ).set(row['completeness_percent'] or 0)
+                    pipeline_stage=row['pipeline_stage'],
+                    time_window=window
+                ).set(row['success_rate'] or 0)
+
+    async def _detect_duplicate_records(self, conn):
+        """Detect and count duplicate records"""
+        # Check for duplicate API calls based on key fields
+        rows = await conn.fetch("""
+            SELECT 
+                organization_id,
+                event_type,
+                'exact_match' as duplicate_type,
+                COUNT(*) - COUNT(DISTINCT (organization_id, user_id, uri, timestamp, session_key)) as duplicate_count
+            FROM api_calls 
+            WHERE timestamp >= NOW() - INTERVAL '1 hour'
+            GROUP BY organization_id, event_type
+            HAVING COUNT(*) - COUNT(DISTINCT (organization_id, user_id, uri, timestamp, session_key)) > 0
+        """)
+        
+        for row in rows:
+            self.duplicate_records_total.labels(
+                organization_id=row['organization_id'],
+                event_type=row['event_type'],
+                duplicate_type=row['duplicate_type']
+            ).inc(row['duplicate_count'])
+
+    async def _calculate_data_quality_scores(self, conn):
+        """Calculate overall data quality scores"""
+        # Calculate completeness score
+        rows = await conn.fetch("""
+            SELECT 
+                organization_id,
+                'completeness' as metric_type,
+                AVG(
+                    CASE WHEN uri IS NOT NULL THEN 1 ELSE 0 END +
+                    CASE WHEN user_id IS NOT NULL THEN 1 ELSE 0 END +
+                    CASE WHEN session_key IS NOT NULL THEN 1 ELSE 0 END +
+                    CASE WHEN client_ip IS NOT NULL THEN 1 ELSE 0 END +
+                    CASE WHEN method IS NOT NULL THEN 1 ELSE 0 END
+                ) / 5.0 as quality_score
+            FROM api_calls 
+            WHERE timestamp >= NOW() - INTERVAL '1 hour'
+            GROUP BY organization_id
+        """)
+        
+        for row in rows:
+            self.data_quality_score.labels(
+                organization_id=row['organization_id'],
+                metric_type=row['metric_type']
+            ).set(row['quality_score'] or 0)
+        
+        # Calculate freshness score (inverse of lag)
+        freshness_rows = await conn.fetch("""
+            SELECT 
+                'system' as organization_id,
+                'freshness' as metric_type,
+                GREATEST(0, 1.0 - (EXTRACT(EPOCH FROM (NOW() - MAX(timestamp))) / 3600.0 / 24.0)) as freshness_score
+            FROM api_calls 
+            WHERE timestamp >= NOW() - INTERVAL '24 hours'
+        """)
+        
+        for row in freshness_rows:
+            self.data_quality_score.labels(
+                organization_id=row['organization_id'],
+                metric_type=row['metric_type']
+            ).set(row['freshness_score'] or 0)
+
+    async def _calculate_processing_baselines(self, conn):
+        """Calculate baseline processing volumes for anomaly detection"""
+        # Hourly baseline
+        rows = await conn.fetch("""
+            SELECT 
+                organization_id,
+                event_type,
+                AVG(hourly_count) as baseline_hourly
+            FROM (
+                SELECT 
+                    organization_id,
+                    event_type,
+                    COUNT(*) as hourly_count
+                FROM api_calls 
+                WHERE timestamp >= NOW() - INTERVAL '7 days'
+                  AND timestamp < NOW() - INTERVAL '1 hour'
+                GROUP BY organization_id, event_type, DATE_TRUNC('hour', timestamp)
+            ) hourly_stats
+            GROUP BY organization_id, event_type
+        """)
+        
+        for row in rows:
+            self.records_baseline_hourly.labels(
+                organization_id=row['organization_id'],
+                event_type=row['event_type']
+            ).set(row['baseline_hourly'] or 0)
+        
+        # 5-minute baseline
+        rows = await conn.fetch("""
+            SELECT 
+                organization_id,
+                event_type,
+                AVG(five_min_count) as baseline_5min
+            FROM (
+                SELECT 
+                    organization_id,
+                    event_type,
+                    COUNT(*) as five_min_count
+                FROM api_calls 
+                WHERE timestamp >= NOW() - INTERVAL '24 hours'
+                  AND timestamp < NOW() - INTERVAL '5 minutes'
+                GROUP BY organization_id, event_type, 
+                         DATE_TRUNC('hour', timestamp) + 
+                         INTERVAL '5 minutes' * FLOOR(EXTRACT(MINUTE FROM timestamp) / 5)
+            ) five_min_stats
+            GROUP BY organization_id, event_type
+        """)
+        
+        for row in rows:
+            self.records_baseline_5min.labels(
+                organization_id=row['organization_id'],
+                event_type=row['event_type']
+            ).set(row['baseline_5min'] or 0)
+
+    async def _update_uptime_metrics(self, conn):
+        """Update system uptime metrics"""
+        rows = await conn.fetch("""
+            SELECT 
+                'system' as organization_id,
+                'data_collection' as service_component,
+                ROUND(
+                    (COUNT(*) FILTER (WHERE status = 'completed')::DECIMAL / 
+                     GREATEST(COUNT(*), 1)) * 100, 2
+                ) as uptime_percent
+            FROM processing_runs 
+            WHERE started_at >= NOW() - INTERVAL '24 hours'
+        """)
+        
+        for row in rows:
+            self.uptime_percentage_24h.labels(
+                organization_id=row['organization_id'],
+                service_component=row['service_component']
+            ).set(row['uptime_percent'] or 0)
 
     async def _update_user_experience_metrics(self):
         """Update user experience metrics"""

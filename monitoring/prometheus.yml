@@ -2,6 +2,17 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+# Alerting configuration
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+          - alertmanager:9093
+
+# Rule files for alerts
+rule_files:
+  - "prometheus/alerts.yml"
+
 scrape_configs:
   - job_name: 'prometheus'
     static_configs:
@@ -9,5 +20,20 @@ scrape_configs:
 
   - job_name: 'salesforce-collector'
     static_configs:
-      - targets: ['host.docker.internal:18000']
+      - targets: ['collector:8000']
     metrics_path: /metrics
+  
+  - job_name: 'test-metrics'
+    static_configs:
+      - targets: ['host.docker.internal:8001']
+    metrics_path: /metrics
+  
+  # Node exporter for system metrics
+  - job_name: 'node-exporter'
+    static_configs:
+      - targets: ['node-exporter:9100']
+  
+  # PostgreSQL exporter for database metrics
+  - job_name: 'postgres-exporter'
+    static_configs:
+      - targets: ['postgres-exporter:9187']
